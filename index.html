@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Булочка 1.0 🥐</title>
+<style>
+:root{
+  color-scheme: light dark;
+  --bg:#0f1115; --card:#171a21; --text:#f5f7fb; --muted:#9aa4b2;
+  --green:#22c55e; --red:#ef4444; --amber:#f59e0b; --line:#2a303b;
+}
+*{box-sizing:border-box} body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
+.wrap{max-width:720px;margin:0 auto;padding:18px 14px 40px}
+h1{font-size:30px;margin:8px 0 4px}.sub{color:var(--muted);margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin:12px 0}
+.verdict{font-size:25px;font-weight:800;line-height:1.2}.green{color:var(--green)}.red{color:var(--red)}.amber{color:var(--amber)}
+.row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}.name{font-weight:650}.value{text-align:right;font-variant-numeric:tabular-nums}
+.badge{font-size:13px;padding:3px 8px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+.btn{width:100%;border:0;border-radius:16px;padding:16px 18px;font-size:18px;font-weight:800;background:#f5c451;color:#231b06;margin:12px 0;cursor:pointer}
+.btn:disabled{opacity:.55}.small{font-size:13px;color:var(--muted);line-height:1.45}.rule{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;color:#c7d2fe;line-height:1.45}
+.spinner{display:none}.loading .spinner{display:inline}.loading .btntext{display:none}
+details summary{cursor:pointer;font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🥐 Булочка 1.0</h1>
+  <div class="sub">Фильтр допуска новых LONG HYPE. Только публичные данные Binance Futures.</div>
+
+  <div class="card">
+    <div id="verdict" class="verdict amber">Нажми «Проверить Булочку»</div>
+    <div id="checked" class="small" style="margin-top:8px"></div>
+  </div>
+
+  <button id="checkBtn" class="btn" onclick="checkBulochka()">
+    <span class="btntext">Проверить Булочку</span>
+    <span class="spinner">Проверяю… 🥐</span>
+  </button>
+
+  <div class="card">
+    <h3 style="margin-top:0">A — Risk-Off</h3>
+    <div class="row"><div class="name">BTC &lt; EMA200 (4H)</div><div id="a1" class="value">—</div></div>
+    <div class="row"><div class="name">BTC 1h ≤ −0,20%</div><div id="a2" class="value">—</div></div>
+    <div class="row"><div class="name">HYPE 4h ≤ −3,0%</div><div id="a3" class="value">—</div></div>
+    <div class="row"><div class="name">Итог A</div><div id="A" class="value">—</div></div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">B — Derivatives</h3>
+    <div class="row"><div class="name">BTC Funding ≥ +0,005%</div><div id="b1" class="value">—</div></div>
+    <div class="row"><div class="name">BTC OI 24h ≥ +3%</div><div id="b2" class="value">—</div></div>
+    <div class="row"><div class="name">BTC 1h ≤ −0,20%</div><div id="b3" class="value">—</div></div>
+    <div class="row"><div class="name">Итог B</div><div id="B" class="value">—</div></div>
+  </div>
+
+  <details class="card">
+    <summary>Зафиксированные правила</summary>
+    <p class="rule">A = BTC &lt; EMA200(4H) AND BTC 1h ≤ −0.20% AND HYPE 4h ≤ −3.0%</p>
+    <p class="rule">B = BTC Funding ≥ +0.005% AND BTC OI 24h ≥ +3% AND BTC 1h ≤ −0.20%</p>
+    <p class="rule">OFF = A OR B</p>
+    <p class="small">OFF означает только: не открывать новый LONG HYPE. Булочка не закрывает существующие позиции и не является сигналом на SHORT.</p>
+  </details>
+
+  <div id="error" class="card small" style="display:none;border-color:#7f1d1d"></div>
+</div>
+
+<script>
+const BASE = "https://fapi.binance.com";
+
+async function api(path, params={}) {
+  const q = new URLSearchParams(params).toString();
+  const r = await fetch(BASE + path + (q ? "?" + q : ""), {cache:"no-store"});
+  if(!r.ok) throw new Error(`Binance HTTP ${r.status}`);
+  return await r.json();
+}
+function pct(now, old){ return (now/old-1)*100; }
+function fmtPct(x,d=3){ return `${x>=0?"+":""}${x.toFixed(d)}%`; }
+function yesNo(ok, text){
+  return `<span class="badge ${ok?'green':'red'}">${ok?'✅':'❌'} ${text}</span>`;
+}
+function ema(values, period){
+  if(values.length < period) throw new Error("Недостаточно свечей для EMA200");
+  const a = 2/(period+1);
+  let e = values.slice(0,period).reduce((s,x)=>s+x,0)/period;
+  for(let i=period;i<values.length;i++) e = a*values[i] + (1-a)*e;
+  return e;
+}
+async function lastPrice(symbol){
+  const x = await api("/fapi/v1/ticker/price",{symbol});
+  return +x.price;
+}
+async function k(symbol, interval, limit){
+  return await api("/fapi/v1/klines",{symbol,interval,limit});
+}
+async function checkBulochka(){
+  const btn=document.getElementById("checkBtn"), err=document.getElementById("error");
+  btn.disabled=true; document.body.classList.add("loading"); err.style.display="none";
+  try{
+    const [btc4, btc1, hype4, prem, oi] = await Promise.all([
+      k("BTCUSDT","4h",500),
+      k("BTCUSDT","1h",2),
+      k("HYPEUSDT","4h",2),
+      api("/fapi/v1/premiumIndex",{symbol:"BTCUSDT"}),
+      api("/futures/data/openInterestHist",{symbol:"BTCUSDT",period:"1h",limit:30})
+    ]);
+
+    const [btcNow,hypeNow] = await Promise.all([lastPrice("BTCUSDT"),lastPrice("HYPEUSDT")]);
+
+    const closes = btc4.map(x=>+x[4]);
+    const ema200 = ema(closes,200);
+
+    // Текущий rolling proxy: current price vs open текущей 1h / 4h свечи.
+    const btc1Open = +btc1[btc1.length-1][1];
+    const btc1Pct = pct(btcNow, btc1Open);
+    const hype4Open = +hype4[hype4.length-1][1];
+    const hype4Pct = pct(hypeNow, hype4Open);
+
+    const fundingPct = (+prem.lastFundingRate)*100;
+
+    if(oi.length < 25) throw new Error("Binance вернул недостаточно истории OI");
+    const lastOI = oi[oi.length-1];
+    const target = +lastOI.timestamp - 24*60*60*1000;
+    let oldOI = oi[0];
+    for(const row of oi.slice(0,-1)){
+      if(Math.abs(+row.timestamp-target) < Math.abs(+oldOI.timestamp-target)) oldOI=row;
+    }
+    const oi24 = pct(+lastOI.sumOpenInterest, +oldOI.sumOpenInterest);
+
+    const a1 = btcNow < ema200, a2 = btc1Pct <= -0.20, a3 = hype4Pct <= -3.0;
+    const A = a1 && a2 && a3;
+    const b1 = fundingPct >= 0.005, b2 = oi24 >= 3.0, b3 = a2;
+    const B = b1 && b2 && b3;
+    const OFF = A || B;
+
+    document.getElementById("a1").innerHTML=yesNo(a1,`${btcNow.toFixed(1)} vs EMA ${ema200.toFixed(1)}`);
+    document.getElementById("a2").innerHTML=yesNo(a2,fmtPct(btc1Pct));
+    document.getElementById("a3").innerHTML=yesNo(a3,fmtPct(hype4Pct));
+    document.getElementById("A").innerHTML=yesNo(A,A?"СРАБОТАЛА":"не сработала");
+    document.getElementById("b1").innerHTML=yesNo(b1,fmtPct(fundingPct,5));
+    document.getElementById("b2").innerHTML=yesNo(b2,fmtPct(oi24));
+    document.getElementById("b3").innerHTML=yesNo(b3,fmtPct(btc1Pct));
+    document.getElementById("B").innerHTML=yesNo(B,B?"СРАБОТАЛА":"не сработала");
+
+    const v=document.getElementById("verdict");
+    if(OFF){
+      v.className="verdict red";
+      v.textContent="🥐🔴 OFF — новый LONG HYPE не открывать";
+    }else{
+      v.className="verdict green";
+      v.textContent="🥐🟢 Булочка не запрещает новый LONG HYPE";
+    }
+    document.getElementById("checked").textContent="Проверено: "+new Date().toLocaleString();
+  }catch(e){
+    const v=document.getElementById("verdict");
+    v.className="verdict amber"; v.textContent="🥐🟡 Вердикта нет — ошибка данных";
+    err.style.display="block";
+    err.textContent="Ошибка: "+e.message+". Булочка ничего не угадывает. Попробуй ещё раз позже или открой страницу через обычный веб-хостинг, если Safari блокирует запросы из локального HTML.";
+  }finally{
+    btn.disabled=false; document.body.classList.remove("loading");
+  }
+}
+</script>
+</body>
+</html>
